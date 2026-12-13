@@ -1,6 +1,6 @@
 // Run: node src/engine.test.mjs
 import assert from "node:assert/strict";
-import { createFleet, analyze, repair, slope, whatIf, tick } from "./engine.js";
+import { createFleet, analyze, repair, slope, whatIf, tick, parseCSV, sampleCSV, workOrdersCSV, CSV_HEADER } from "./engine.js";
 
 assert.equal(slope([1, 2, 3, 4]), 1);
 const fleet = createFleet();
@@ -20,4 +20,14 @@ for (let i = 0; i < 120; i++) tick(sick);
 assert.ok(analyze(sick).health > before, "repair restores health");
 const p = createFleet().find((a) => a.id === "P-102");
 assert.ok(whatIf(p, 1.0).at(-1).health <= whatIf(p, 0.5).at(-1).health, "higher load degrades faster");
+// Customer CSV: drifting vibration on PUMP-7 must be caught, FAN-2 stays healthy.
+const imported = Object.fromEntries(parseCSV(sampleCSV()).map((a) => [a.id, a]));
+assert.equal(imported["PUMP-7"].stepHours, 1);
+const pump = analyze(imported["PUMP-7"]);
+assert.equal(pump.driver.key, "vibration");
+assert.ok(pump.rec && Number.isFinite(pump.rulHours), "imported drift gets a repair and a finite RUL");
+assert.equal(analyze(imported["FAN-2"]).status, "healthy");
+assert.throws(() => parseCSV("asset,value\nx,1"), /Missing column "sensor"/);
+assert.throws(() => parseCSV(`${CSV_HEADER}\nA,t,not-a-date,1,,`), /Row 2/);
+assert.equal(workOrdersCSV([{ at: "1", id: "A", action: 'say "hi", ok', saved: 5 }]).split("\n")[1], '1,A,"say ""hi"", ok",5');
 console.log("engine ok", Object.entries(byId).map(([k, v]) => `${k}:${v.health}/${v.status}`).join(" "));

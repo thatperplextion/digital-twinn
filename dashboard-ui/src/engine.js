@@ -41,6 +41,7 @@ export function createFleet(seed = 7) {
       faultRate: fault ? 0.0015 + r() * 0.0015 : 0,
       wear: fault ? 0.25 + r() * 0.2 : r() * 0.1,
       load: 0.7 + r() * 0.2,
+      sensors: SENSORS, stepHours: 1, simulated: true,
       history: Object.fromEntries(Object.keys(SENSORS).map((k) => [k, []])),
       seed: seed * 31 + i,
     };
@@ -52,7 +53,8 @@ export function createFleet(seed = 7) {
 // One time step (~1 hour of operation): wear grows, sensors respond, noise added.
 export function tick(asset, r = Math.random) {
   if (asset.fault) asset.wear = Math.min(1.3, asset.wear + asset.faultRate * (0.5 + asset.load));
-  for (const [k, s] of Object.entries(SENSORS)) {
+  if (!asset.simulated) return asset; // imported twins only change when new data arrives
+  for (const [k, s] of Object.entries(asset.sensors)) {
     const drift = k === asset.fault ? asset.wear : asset.wear * 0.15;
     const span = s.limit - s.base;
     const noise = (r() - 0.5) * Math.abs(span) * 0.06;
@@ -65,8 +67,7 @@ export function tick(asset, r = Math.random) {
 }
 
 // 0 = at limit, 1 = at baseline.
-export function sensorHealth(key, value) {
-  const s = SENSORS[key];
+export function sensorHealth(s, value) {
   return Math.max(0, Math.min(1, (s.limit - value) / (s.limit - s.base)));
 }
 
@@ -82,24 +83,26 @@ export function slope(y) {
 }
 
 export function analyze(asset) {
-  const sensors = Object.keys(SENSORS).map((key) => {
+  const sensors = Object.entries(asset.sensors).map(([key, s]) => {
     const h = asset.history[key];
-    const baseline = h.slice(0, 30), recent = h.slice(-10);
+    const baseline = h.slice(0, Math.max(5, Math.floor(h.length / 4))), recent = h.slice(-10);
     const value = h[h.length - 1];
     const z = (mean(recent) - mean(baseline)) / std(baseline);
     // Hours until this sensor crosses its limit at the current trend.
     const sl = slope(h.slice(-48));
-    const towardLimit = SENSORS[key].low ? -sl : sl;
-    const gap = Math.abs(SENSORS[key].limit - value);
-    const hoursToLimit = towardLimit > 1e-6 ? gap / towardLimit : Infinity;
-    return { key, value, z, health: sensorHealth(key, value), hoursToLimit };
+    const towardLimit = s.low ? -sl : sl;
+    const gap = Math.max(0, s.low ? value - s.limit : s.limit - value);
+    const hoursToLimit = towardLimit > 1e-6 ? (gap / towardLimit) * (asset.stepHours || 1) : Infinity;
+    return { key, value, z, health: sensorHealth(s, value), hoursToLimit };
   });
   const health = Math.round(100 * Math.min(...sensors.map((s) => s.health)) ** 0.7);
   const driver = sensors.reduce((a, b) => (Math.abs(b.z) > Math.abs(a.z) ? b : a));
   const rulHours = Math.min(...sensors.map((s) => s.hoursToLimit));
   const anomalous = Math.abs(driver.z) > 3;
   const status = health < 40 || rulHours < 72 ? "critical" : health < 70 || anomalous ? "warning" : "healthy";
-  const failure = anomalous ? FAILURES[driver.key] : null;
+  const failure = anomalous
+    ? FAILURES[driver.key] || { cause: `Abnormal ${asset.sensors[driver.key].label}`, fix: `Inspect ${asset.sensors[driver.key].label}`, hours: 2, parts: 500 }
+    : null;
   const rec = failure && recommend(asset, failure, rulHours);
   const pct = Math.min(99, Math.round(100 / (1 + Math.exp((rulHours - 168) / 60))));
   return { sensors, health, driver, rulHours, anomalous, status, failure, rec, failureProbability7d: failure ? pct : 1 };
@@ -150,3 +153,65 @@ export function fmtHours(h) {
 }
 
 export const money = (n) => "$" + Math.round(n).toLocaleString("en-US");
+
+// ---- Customer data ----
+// CSV columns: asset,sensor,timestamp,value[,limit][,unit]
+// `limit` is the alarm/failure threshold. If it is missing, baseline mean + 6σ is used.
+// A limit below the baseline marks a "low is bad" sensor (e.g. pressure).
+export const CSV_HEADER = "asset,sensor,timestamp,value,limit,unit";
+const MAX_POINTS = 500;
+
+export function parseCSV(text) {
+  const rows = text.trim().split(/\r?\n/).map((l) => l.split(",").map((c) => c.trim()));
+  const head = rows.shift().map((h) => h.toLowerCase());
+  const col = (n) => head.indexOf(n);
+  for (const need of ["asset", "sensor", "timestamp", "value"])
+    if (col(need) < 0) throw new Error(`Missing column "${need}". Expected: ${CSV_HEADER}`);
+  const cell = (r, n) => (col(n) >= 0 ? r[col(n)] ?? "" : "");
+  const byAsset = {};
+  rows.forEach((r, i) => {
+    const value = Number(cell(r, "value")), time = Date.parse(cell(r, "timestamp"));
+    if (!cell(r, "asset") || !cell(r, "sensor") || cell(r, "value") === "" || !Number.isFinite(value) || Number.isNaN(time))
+      throw new Error(`Row ${i + 2}: need asset, sensor, a valid timestamp and a numeric value`);
+    const a = (byAsset[cell(r, "asset")] ??= {});
+    const s = (a[cell(r, "sensor")] ??= { points: [], limit: NaN, unit: "" });
+    s.points.push([time, value]);
+    if (cell(r, "limit") !== "") s.limit = Number(cell(r, "limit"));
+    if (cell(r, "unit")) s.unit = cell(r, "unit");
+  });
+  return Object.entries(byAsset).map(([id, sensorMap]) => {
+    const sensors = {}, history = {};
+    const steps = [];
+    for (const [key, s] of Object.entries(sensorMap)) {
+      const pts = s.points.sort((x, y) => x[0] - y[0]).slice(-MAX_POINTS);
+      if (pts.length < 12) throw new Error(`${id}/${key}: need at least 12 readings, got ${pts.length}`);
+      const vals = pts.map((p) => p[1]);
+      const head = vals.slice(0, Math.max(5, Math.floor(vals.length / 4)));
+      const base = mean(head);
+      const limit = Number.isFinite(s.limit) ? s.limit : base + 6 * std(head);
+      sensors[key] = { label: key, unit: s.unit, base, limit, low: limit < base };
+      history[key] = vals;
+      for (let i = 1; i < pts.length; i++) steps.push(pts[i][0] - pts[i - 1][0]);
+    }
+    steps.sort((x, y) => x - y);
+    const stepHours = (steps[Math.floor(steps.length / 2)] || 3.6e6) / 3.6e6;
+    return { id, name: id, site: "Imported", downtimeCostPerHour: 5000, sensors, history, stepHours, simulated: false };
+  });
+}
+
+// Sample file a new customer can download, fill in and re-import.
+export function sampleCSV() {
+  const lines = [CSV_HEADER], start = Date.parse("2026-01-01T00:00:00Z"), r = rng(3);
+  for (let h = 0; h < 96; h++) {
+    const t = new Date(start + h * 3.6e6).toISOString();
+    lines.push(`PUMP-7,vibration,${t},${(2 + (h > 50 ? (h - 50) * 0.08 : 0) + r() * 0.3).toFixed(2)},7.1,mm/s`);
+    lines.push(`PUMP-7,temperature,${t},${(60 + r() * 2).toFixed(1)},95,°C`);
+    lines.push(`FAN-2,current,${t},${(30 + r() * 1.5).toFixed(2)},45,A`);
+  }
+  return lines.join("\n");
+}
+
+const csvCell = (v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v);
+export function workOrdersCSV(log) {
+  return ["created,asset,action,avoided_cost_usd", ...log.map((l) => [l.at, l.id, l.action, l.saved].map(csvCell).join(","))].join("\n");
+}

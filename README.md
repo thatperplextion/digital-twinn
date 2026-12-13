@@ -25,14 +25,52 @@ Unplanned equipment breakdowns cost industrial plants about **$50B a year**. One
 2. **Why?** It names the sensor that drifted, how far (σ from its own baseline), and the likely failure mode, such as bearing wear or a seal leak.
 3. **What do I do, and what does it save?** A ranked "Do this next" list shows the repair, a deadline and planned cost against breakdown cost. One click schedules the work order.
 
-A what-if slider shows how lowering the load buys time until the next shutdown window.
+A what-if slider (demo plant) shows how lowering the load buys time until the next shutdown window.
+
+## 🔁 A new definition: the decision twin
+
+A classic digital twin is a replica: a 3D model or a data mirror that shows what the machine is doing. Someone still has to read it and decide what to do. That job takes expensive integration projects and data scientists, so most plants never get past a pilot.
+
+Twin Copilot redefines a twin by what it **outputs**, not by what it mirrors:
+
+| | Classic digital twin | Decision twin (Twin Copilot) |
+|---|---|---|
+| Output | Dashboards and 3D views | One ranked action list with deadlines |
+| Unit of value | Data fidelity | Money: planned cost against breakdown cost |
+| Explanation | Charts to interpret | One sentence: which signal drifted, how far, and the likely fault |
+| Setup | Sensors, integration and modelling, over months | Import the CSV you already log, in minutes |
+| Data | Sent to a vendor cloud | Stays on the customer's device |
+| Done when | The model matches reality | The work order is scheduled and exported |
+
+## 🚀 Use it
 
 ```bash
 cd dashboard-ui && npm install && npm run dev   # http://localhost:3000
 npm test                                        # twin engine self-check
 ```
 
-The UI runs on a built-in plant simulator (`src/engine.js`). It shows **Backend live** when the dashboard API responds on `/api/v1/health`.
+1. Open the app. Choose **Explore the demo plant**, or **Download sample CSV** to see the format.
+2. Export readings from your SCADA, historian or logger as CSV:
+
+   ```csv
+   asset,sensor,timestamp,value,limit,unit
+   PUMP-7,vibration,2026-01-01T00:00:00Z,2.11,7.1,mm/s
+   ```
+
+   `limit` is the alarm or failure threshold from the OEM or ISO standard. If you leave it out, the app uses baseline + 6σ. A limit below the baseline means "low is bad" (for example pressure). Each sensor needs at least 12 readings.
+3. **Import CSV**, then set each asset's downtime cost per hour. Savings and priority use it.
+4. **Schedule repair** for each item, then **Export CSV** to load the work orders into your CMMS.
+
+Data, costs and work orders are saved in the browser (`localStorage`). Nothing is uploaded. Re-import an asset to refresh its data; its cost setting is kept.
+
+## 📦 Deploy
+
+The UI is a static site. Use any of these:
+
+- **Static host** (Vercel, Netlify, Render static site, S3): build command `npm run build`, publish directory `dashboard-ui/dist`.
+- **Docker**: `docker build -t twin-copilot dashboard-ui && docker run -p 8080:80 twin-copilot`. The image runs the tests before it builds. nginx starts even without the Java backend, and it adds security headers and a CSP.
+
+The Java services below are optional. When the dashboard API answers on `/api/v1/health`, the app shows **Backend live**.
 
 ## 🎯 Overview
 
