@@ -15,6 +15,25 @@
 
 ---
 
+## 💡 The problem it solves
+
+Unplanned equipment breakdowns cost industrial plants about **$50B a year**. One failed boiler feed pump can stop a line for a day. Most plants still use fixed service calendars, or they wait for something to break.
+
+**Twin Copilot** (`dashboard-ui`) gives every pump, motor and compressor a live digital twin. It answers the three questions a maintenance lead has:
+
+1. **What will break, and when?** A health score, time to failure (trend extrapolation to the ISO/OEM limit) and a 7-day failure probability for each asset.
+2. **Why?** It names the sensor that drifted, how far (σ from its own baseline), and the likely failure mode, such as bearing wear or a seal leak.
+3. **What do I do, and what does it save?** A ranked "Do this next" list shows the repair, a deadline and planned cost against breakdown cost. One click schedules the work order.
+
+A what-if slider shows how lowering the load buys time until the next shutdown window.
+
+```bash
+cd dashboard-ui && npm install && npm run dev   # http://localhost:3000
+npm test                                        # twin engine self-check
+```
+
+The UI runs on a built-in plant simulator (`src/engine.js`). It shows **Backend live** when the dashboard API responds on `/api/v1/health`.
+
 ## 🎯 Overview
 
 The Digital Twin Engine is a sophisticated, cloud-native platform that creates intelligent virtual replicas of real-world entities. It continuously:
