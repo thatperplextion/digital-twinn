@@ -152,7 +152,7 @@ export function fmtHours(h) {
   return `${Math.round(h / 24)} days`;
 }
 
-export const money = (n) => "$" + Math.round(n).toLocaleString("en-US");
+export const money = (n) => (n < 0 ? "-$" : "$") + Math.abs(Math.round(n)).toLocaleString("en-US");
 
 // ---- Customer data ----
 // CSV columns: asset,sensor,timestamp,value[,limit][,unit]
@@ -211,7 +211,69 @@ export function sampleCSV() {
   return lines.join("\n");
 }
 
-const csvCell = (v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v);
+// ---- Profit twin: link machines to the money they make ----
+// CSV columns: product,machine,units_per_hour,price,material_cost,import_share
+// import_share = fraction (0-1) of material cost that is imported and pays tariffs.
+export const PRODUCTS_HEADER = "product,machine,units_per_hour,price,material_cost,import_share";
+
+export function parseProducts(text) {
+  const rows = text.trim().split(/\r?\n/).map((l) => l.split(",").map((c) => c.trim()));
+  const head = rows.shift().map((h) => h.toLowerCase());
+  for (const need of PRODUCTS_HEADER.split(","))
+    if (!head.includes(need)) throw new Error(`Missing column "${need}". Expected: ${PRODUCTS_HEADER}`);
+  return rows.map((r, i) => {
+    const get = (n) => r[head.indexOf(n)];
+    const num = (n) => {
+      const v = Number(get(n));
+      if (get(n) === "" || get(n) === undefined || !Number.isFinite(v) || v < 0) throw new Error(`Row ${i + 2}: "${n}" must be a number ≥ 0`);
+      return v;
+    };
+    if (!get("product") || !get("machine")) throw new Error(`Row ${i + 2}: need product and machine`);
+    const importShare = num("import_share");
+    if (importShare > 1) throw new Error(`Row ${i + 2}: import_share must be between 0 and 1`);
+    return { product: get("product"), machine: get("machine"), unitsPerHour: num("units_per_hour"), price: num("price"), materialCost: num("material_cost"), importShare };
+  });
+}
+
+// Margin per product before and after a cost shock, and the price that keeps today's margin %.
+// Each machine's downtime cost = margin per hour of the most valuable product it runs.
+export function profit(products, { tariff = 0, material = 0 } = {}) {
+  const rows = products.map((p) => {
+    const after = p.materialCost * (1 + material) * (1 + p.importShare * tariff);
+    const marginPct = p.price ? (p.price - p.materialCost) / p.price : 0;
+    const newMargin = p.price - after;
+    return {
+      ...p,
+      unitCostAfter: after,
+      marginBefore: p.price - p.materialCost,
+      marginAfter: newMargin,
+      marginPctAfter: p.price ? newMargin / p.price : 0,
+      perHourBefore: (p.price - p.materialCost) * p.unitsPerHour,
+      perHourAfter: newMargin * p.unitsPerHour,
+      priceToHoldMargin: marginPct < 1 ? after / (1 - marginPct) : after,
+      losing: newMargin < 0,
+    };
+  });
+  const machineCost = {};
+  for (const r of rows) machineCost[r.machine] = Math.max(machineCost[r.machine] || 0, r.perHourAfter, 0);
+  return { rows, machineCost };
+}
+
+export const DEMO_PRODUCTS = [
+  ["Steam supply (per t)", "P-102", 12, 95, 38, 0.1],
+  ["Process cooling (per MWh)", "P-101", 8, 140, 60, 0],
+  ["Compressed air (per 1000 m³)", "C-201", 10, 60, 22, 0],
+  ["Packed cartons", "M-301", 900, 4.2, 2.9, 0.6],
+  ["Mineral slurry (per t)", "P-401", 40, 180, 120, 0.3],
+  ["Boiler draft (per h)", "F-501", 1, 7400, 2100, 0],
+  ["Frozen goods storage (pallet-day)", "C-202", 300, 18, 9.5, 0.2],
+].map(([product, machine, unitsPerHour, price, materialCost, importShare]) => ({ product, machine, unitsPerHour, price, materialCost, importShare }));
+
+export function sampleProductsCSV() {
+  return [PRODUCTS_HEADER, "Valve body,PUMP-7,40,85,52,0.7", "Bracket,PUMP-7,120,12,7.5,0.5", "Fan housing,FAN-2,25,140,96,0.8"].join("\n");
+}
+
+const csvCell =(v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v);
 export function workOrdersCSV(log) {
   return ["created,asset,action,avoided_cost_usd", ...log.map((l) => [l.at, l.id, l.action, l.saved].map(csvCell).join(","))].join("\n");
 }

@@ -1,4 +1,4 @@
-﻿# 🌐 Real-Time Autonomous Digital Twin Engine
+﻿# Twin Copilot: the profit twin for small and mid-size plants
 
 <div align="center">
 
@@ -9,38 +9,49 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.3-3178c6.svg)
 ![License](https://img.shields.io/badge/license-MIT-purple.svg)
 
-**A next-generation platform for Predictive Behavior Modeling & Decision Intelligence**
+**What to fix, what to reprice, and what each move is worth**
 
 </div>
 
 ---
 
-## 💡 The problem it solves
+## 💡 The gap
 
-Unplanned equipment breakdowns cost industrial plants about **$50B a year**. One failed boiler feed pump can stop a line for a day. Most plants still use fixed service calendars, or they wait for something to break.
+Small and mid-size manufacturers are hit by two crises at the same time, and no tool connects them:
 
-**Twin Copilot** (`dashboard-ui`) gives every pump, motor and compressor a live digital twin. It answers the three questions a maintenance lead has:
+- **Machines break.** 61% of manufacturers had unplanned downtime last year ([Fluke, 2025](https://www.fluke.com/en/learn/blog/condition-monitoring-and-alignment-software/unplanned-downtime-costs-manufacturers-up-to-852m-weekly)).
+- **Costs squeeze margins.** 78% of small businesses pay more for supplies and 58% report lower profits. 82% now pass tariff costs on to customers, up from 44% ([NFIB 2026](https://www.nfib.com/wp-content/uploads/2026/04/2026-NFIB-Tariff-and-Trade-Policy-Report.pdf), [Netstock](https://www.sdcexec.com/safety-security/risk-compliance/news/22965020/netstock-tariff-refund-gamechanger-for-smbs-netstock-study)).
 
-1. **What will break, and when?** A health score, time to failure (trend extrapolation to the ISO/OEM limit) and a 7-day failure probability for each asset.
-2. **Why?** It names the sensor that drifted, how far (σ from its own baseline), and the likely failure mode, such as bearing wear or a seal leak.
-3. **What do I do, and what does it save?** A ranked "Do this next" list shows the repair, a deadline and planned cost against breakdown cost. One click schedules the work order.
+Digital twins should help, but they stay stuck in pilots. 38% of manufacturers name cost as the top blocker, and among the smallest firms it is 100%. Outside early adopters, **uncertain ROI** is the main reason ([PatSnap 2026](https://www.patsnap.com/resources/blog/articles/digital-twin-tech-landscape-for-manufacturing-2026/), [Lasso Q1 2026](https://lassosupplychain.com/research/q1-2026-state-of-digital-manufacturing-report-small-midsized-companies-in-the-united-states/)). Maintenance tools such as Tractian, MaintainX and Augury (about $135K/yr) watch machines. Tariff calculators watch prices. Neither knows what a machine *earns*, so "downtime cost per hour" stays a guess, and ROI stays uncertain.
 
-A what-if slider (demo plant) shows how lowering the load buys time until the next shutdown window.
+## 🔁 The redefinition: a profit twin
 
-## 🔁 A new definition: the decision twin
+> **A digital twin is a model that answers "what is this worth, and what should I do next?" for the business, not a replica of how a machine looks.**
 
-A classic digital twin is a replica: a 3D model or a data mirror that shows what the machine is doing. Someone still has to read it and decide what to do. That job takes expensive integration projects and data scientists, so most plants never get past a pilot.
+Twin Copilot links each machine to the products it makes. That one link turns two disconnected problems into a single ranked list of decisions:
 
-Twin Copilot redefines a twin by what it **outputs**, not by what it mirrors:
-
-| | Classic digital twin | Decision twin (Twin Copilot) |
+| | Classic digital twin | Profit twin (Twin Copilot) |
 |---|---|---|
-| Output | Dashboards and 3D views | One ranked action list with deadlines |
-| Unit of value | Data fidelity | Money: planned cost against breakdown cost |
+| Models | Geometry and physics of the machine | Machines **plus** the products and margins they carry |
+| Output | Dashboards and 3D views | A ranked action list: fix this, reprice that, by when |
+| Downtime cost | Typed in or guessed | Measured: lost margin per hour from your own products |
+| Cost shocks (tariffs, materials) | Out of scope | Per-product margin and the price that keeps your margin |
 | Explanation | Charts to interpret | One sentence: which signal drifted, how far, and the likely fault |
-| Setup | Sensors, integration and modelling, over months | Import the CSV you already log, in minutes |
+| Setup | Sensors, integration and modelling, over months | Two CSVs you already have, in minutes |
 | Data | Sent to a vendor cloud | Stays on the customer's device |
-| Done when | The model matches reality | The work order is scheduled and exported |
+
+It answers the questions an owner or plant manager is asking right now:
+
+1. **Which breakdown would hurt profit most, and when is it coming?** Health, time to failure, 7-day failure odds and root cause per machine, ranked by margin at risk.
+2. **What does a tariff or material price rise do to me?** Move a slider to see which products lose money, how much margin per hour you lose, and the price that restores your margin.
+3. **What do I do first?** Repairs and repricing in one list, with the money each saves. Work orders export to your maintenance software.
+
+## 💰 How it makes money
+
+- **Who buys:** owners and plant managers at 10–500-person manufacturers. Most manufacturing firms are this size, and enterprise twin vendors don't serve them.
+- **Pricing:** per site per month. *Starter* is free (one CSV import, up to 5 machines), which is the lead funnel. *Plant* is about $299/mo (unlimited machines, saved history). *Group* is about $999/mo (multiple sites, scheduled data pulls from historians, shared workspace). For the buyer, one avoided breakdown or one repriced product line pays for a year.
+- **Channels:** industrial distributors and maintenance contractors resell it to their accounts. Fractional CFOs and accountants use the margin view with clients. Equipment-breakdown insurers can pay for it to lower claims.
+- **Moat:** the product-to-machine margin link is a per-customer data asset. Every import makes the twin more accurate, and switching means rebuilding that model.
 
 ## 🚀 Use it
 
@@ -58,7 +69,15 @@ npm test                                        # twin engine self-check
    ```
 
    `limit` is the alarm or failure threshold from the OEM or ISO standard. If you leave it out, the app uses baseline + 6σ. A limit below the baseline means "low is bad" (for example pressure). Each sensor needs at least 12 readings.
-3. **Import CSV**, then set each asset's downtime cost per hour. Savings and priority use it.
+3. **Import sensors**. Then **Import products**, with one row per product made on a machine:
+
+   ```csv
+   product,machine,units_per_hour,price,material_cost,import_share
+   Valve body,PUMP-7,40,85,52,0.7
+   ```
+
+   `machine` must match the `asset` in the sensor file. `import_share` (0–1) is the part of the material cost that pays tariffs. The machine's downtime cost then comes from the best margin it produces. Machines without products keep a cost you type in.
+   Use the tariff and material sliders to see which products lose money and the price that keeps your margin.
 4. **Schedule repair** for each item, then **Export CSV** to load the work orders into your CMMS.
 
 Data, costs and work orders are saved in the browser (`localStorage`). Nothing is uploaded. Re-import an asset to refresh its data; its cost setting is kept.

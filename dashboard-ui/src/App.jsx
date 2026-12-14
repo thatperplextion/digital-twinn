@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLine } from "recharts";
-import { createFleet, tick, analyze, repair, whatIf, fmtHours, money, parseCSV, sampleCSV, workOrdersCSV, CSV_HEADER } from "./engine";
+import { createFleet, tick, analyze, repair, whatIf, fmtHours, money, parseCSV, sampleCSV, workOrdersCSV, CSV_HEADER, parseProducts, profit, DEMO_PRODUCTS, sampleProductsCSV, PRODUCTS_HEADER } from "./engine";
 
 const TONE = {
   healthy: "text-emerald-400 bg-emerald-400/10 border-emerald-400/30",
@@ -45,19 +45,37 @@ export default function App() {
   const [selected, setSelected] = useState(null);
   const [running, setRunning] = useState(true);
   const [error, setError] = useState("");
+  const [myProducts, setMyProducts] = useState(saved.products || []);
+  const [shock, setShock] = useState({ tariff: 0, material: 0 });
   const fileRef = useRef();
+  const productRef = useRef();
   const online = useBackendOnline();
 
-  useEffect(() => save({ mode, mine, log }), [mode, mine, log]);
+  useEffect(() => save({ mode, mine, log, products: myProducts }), [mode, mine, log, myProducts]);
   useEffect(() => {
     if (mode !== "demo" || !running) return;
     const id = setInterval(() => setDemo((f) => f.map((a) => tick(structuredClone(a)))), 1500);
     return () => clearInterval(id);
   }, [mode, running]);
 
-  const fleet = mode === "mine" ? mine : demo;
   const setFleet = mode === "mine" ? setMine : setDemo;
+  const products = mode === "mine" ? myProducts : DEMO_PRODUCTS;
+  const pm = useMemo(() => profit(products, shock), [products, shock]);
+  // Downtime cost comes from real product margins when we have them, not from a guess.
+  const fleet = useMemo(() => (mode === "mine" ? mine : demo).map((a) =>
+    pm.machineCost[a.id] != null ? { ...a, downtimeCostPerHour: pm.machineCost[a.id], costFromMargins: true } : a), [mode, mine, demo, pm]);
   const results = useMemo(() => Object.fromEntries(fleet.map((a) => [a.id, analyze(a)])), [fleet]);
+
+  const importProducts = async (file) => {
+    if (!file) return;
+    try {
+      setMyProducts(parseProducts(await file.text()));
+      setError("");
+    } catch (e) {
+      setError(e.message);
+    }
+    productRef.current.value = "";
+  };
 
   const importFile = async (file) => {
     if (!file) return;
@@ -90,10 +108,11 @@ export default function App() {
     <header className="border-b border-white/5 px-4 sm:px-6 py-4 flex items-center justify-between gap-4 flex-wrap">
       <div>
         <h1 className="font-serif text-2xl text-white">Twin Copilot</h1>
-        <p className="text-xs text-zinc-500">Predicts equipment failures before they happen and tells you what to do.</p>
+        <p className="text-xs text-zinc-500">The profit twin for your plant: what to fix, what to reprice, and what each move is worth.</p>
       </div>
       <div className="flex items-center gap-2 flex-wrap">
         <input ref={fileRef} type="file" accept=".csv,text/csv" hidden onChange={(e) => importFile(e.target.files[0])} />
+        <input ref={productRef} type="file" accept=".csv,text/csv" hidden onChange={(e) => importProducts(e.target.files[0])} />
         {mode && (
           <>
             {(online || mode === "mine") && (
@@ -108,7 +127,8 @@ export default function App() {
               ))}
             </div>
             {mode === "demo" && <button onClick={() => setRunning((r) => !r)} className={ghost}>{running ? "Pause" : "Resume"}</button>}
-            <button onClick={() => fileRef.current.click()} className={primary}>Import CSV</button>
+            {mode === "mine" && <button onClick={() => productRef.current.click()} className={ghost}>Import products</button>}
+            <button onClick={() => fileRef.current.click()} className={primary}>Import sensors</button>
           </>
         )}
       </div>
@@ -121,20 +141,22 @@ export default function App() {
         {header}
         <main className="max-w-2xl mx-auto px-4 py-16 space-y-8">
           <div className="space-y-3">
-            <h2 className="font-serif text-4xl text-white leading-tight">Know which machine fails next, why, and what fixing it now saves.</h2>
+            <h2 className="font-serif text-4xl text-white leading-tight">See what every machine and every cost change does to your profit.</h2>
             <p className="text-zinc-400">
-              Twin Copilot builds a decision twin for every pump, motor and compressor from the sensor logs you already have.
-              No hardware, no integration project. Your data never leaves this browser.
+              Twin Copilot is a profit twin for small and mid-size plants. It links each machine to the products it makes,
+              so you know which breakdown costs the most, which products lose money when tariffs or material prices rise,
+              and what to fix or reprice first. It runs on the sensor logs and product sheet you already have. No hardware, and your data never leaves this browser.
             </p>
           </div>
           {error && <ErrorBox error={error} />}
           <div className="grid sm:grid-cols-2 gap-3">
             <Step n="1" title="Export your readings" body={<>From your SCADA, historian or PLC logger, as CSV with columns <code className="text-zinc-300 break-all">{CSV_HEADER}</code>.</>} />
-            <Step n="2" title="Import and act" body="Get a ranked repair list with deadlines and the cost of waiting. Re-import any time to refresh." />
+            <Step n="2" title="Add your products (optional)" body={<>One row per product: <code className="text-zinc-300 break-all">{PRODUCTS_HEADER}</code>. Turns guesses into real downtime cost and margin alerts.</>} />
           </div>
           <div className="flex gap-2 flex-wrap">
             <button onClick={() => fileRef.current.click()} className={primary}>Import my CSV</button>
-            <button onClick={() => download("twin-copilot-sample.csv", sampleCSV())} className={ghost}>Download sample CSV</button>
+            <button onClick={() => download("twin-copilot-sample.csv", sampleCSV())} className={ghost}>Sample sensor CSV</button>
+            <button onClick={() => download("twin-copilot-products.csv", sampleProductsCSV())} className={ghost}>Sample products CSV</button>
             <button onClick={() => { setMode("demo"); setSelected("P-102"); }} className={ghost}>Explore the demo plant</button>
           </div>
         </main>
@@ -183,6 +205,18 @@ export default function App() {
           </section>
         )}
 
+        {products.length > 0 ? (
+          <MarginPanel pm={pm} shock={shock} setShock={setShock} />
+        ) : (
+          <section className="rounded-2xl border border-dashed border-white/15 p-5 text-sm text-zinc-400 flex items-center justify-between gap-4 flex-wrap">
+            <span>Add your products to see real downtime cost per machine and which products lose money when costs rise.</span>
+            <span className="flex gap-2">
+              <button onClick={() => download("twin-copilot-products.csv", sampleProductsCSV())} className={ghost}>Sample products CSV</button>
+              <button onClick={() => productRef.current.click()} className={primary}>Import products</button>
+            </span>
+          </section>
+        )}
+
         <div className="grid lg:grid-cols-[320px_1fr] gap-6">
           <section className="space-y-2">
             {ranked.map((a) => {
@@ -213,6 +247,52 @@ export default function App() {
         </section>
       </main>
     </div>
+  );
+}
+
+function MarginPanel({ pm, shock, setShock }) {
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  const lostPerHour = pm.rows.reduce((s, r) => s + r.perHourBefore - r.perHourAfter, 0);
+  const shocked = shock.tariff > 0 || shock.material > 0;
+  const rows = [...pm.rows].sort((a, b) => a.marginPctAfter - b.marginPctAfter);
+  return (
+    <section className="rounded-2xl border border-white/10 bg-white/[0.02] p-5 space-y-4">
+      <div className="flex justify-between items-baseline flex-wrap gap-2">
+        <h2 className="font-serif text-lg text-white">Margin under cost shocks</h2>
+        <span className={`text-sm ${lostPerHour > 0 ? "text-red-400" : "text-zinc-500"}`}>
+          {shocked ? `Margin lost: ${money(lostPerHour)} per production hour` : "Move a slider to test a tariff or price rise"}
+        </span>
+      </div>
+      <div className="grid sm:grid-cols-2 gap-4 text-xs text-zinc-400">
+        {[["tariff", "Tariff on imported material", 1.5], ["material", "Material price change", 1]].map(([k, label, max]) => (
+          <label key={k} className="space-y-1">
+            <span className="flex justify-between"><span>{label}</span><b className="text-white">+{pct(shock[k])}</b></span>
+            <input type="range" min="0" max={max} step="0.05" value={shock[k]} aria-label={label}
+              onChange={(e) => setShock((s) => ({ ...s, [k]: +e.target.value }))} className="w-full accent-white" />
+          </label>
+        ))}
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm min-w-[560px]">
+          <thead className="text-xs text-zinc-500 text-left">
+            <tr><th className="py-1 font-normal">Product</th><th className="font-normal">Machine</th><th className="font-normal text-right">Margin</th><th className="font-normal text-right">Per hour</th><th className="font-normal text-right">Price to keep margin</th></tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.product + r.machine} className="border-t border-white/5">
+                <td className="py-1.5 text-white">{r.product}{r.losing && <span className="ml-2 text-[11px] text-red-400">losing money</span>}</td>
+                <td className="font-mono text-zinc-400">{r.machine}</td>
+                <td className={`text-right font-mono ${r.losing ? "text-red-400" : r.marginPctAfter < 0.15 ? "text-amber-400" : "text-zinc-200"}`}>{pct(r.marginPctAfter)}</td>
+                <td className="text-right font-mono text-zinc-200">{money(r.perHourAfter)}</td>
+                <td className="text-right font-mono text-zinc-200">
+                  {shocked && r.priceToHoldMargin > r.price + 0.005 ? <>${r.priceToHoldMargin.toFixed(2)} <span className="text-zinc-500">(was ${r.price.toFixed(2)})</span></> : `$${r.price.toFixed(2)}`}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 
@@ -253,12 +333,20 @@ function Detail({ asset, r, onFix, onChange, onRemove }) {
       <div className="flex justify-between items-start gap-4 flex-wrap">
         <div>
           <h2 className="font-serif text-xl text-white">{asset.name} <span className="font-mono text-sm text-zinc-500">{asset.id}</span></h2>
+          {asset.costFromMargins ? (
+            <p className="text-xs text-zinc-500 mt-1">
+              {asset.site} · {asset.downtimeCostPerHour > 0
+                ? `downtime costs ${money(asset.downtimeCostPerHour)}/h in lost margin (from your products)`
+                : <span className="text-red-400">every product on this machine sells below cost at these prices. Reprice before you spend on uptime.</span>}
+            </p>
+          ) : (
           <label className="text-xs text-zinc-500 flex items-center gap-1 mt-1">
             {asset.site} · downtime costs $
             <input type="number" min="0" step="100" value={asset.downtimeCostPerHour} aria-label="Downtime cost per hour"
               onChange={(e) => onChange({ downtimeCostPerHour: Math.max(0, +e.target.value || 0) })}
               className="w-20 bg-transparent border-b border-white/15 text-zinc-200 focus:outline-none focus:border-white" />/h
           </label>
+          )}
         </div>
         <div className="flex gap-6 text-right">
           <Stat label="Health" value={`${r.health}%`} />
